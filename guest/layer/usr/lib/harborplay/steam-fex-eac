@@ -9,8 +9,6 @@ English text for people.
   need-tools NAME;NAME...    these Steam tools (their steamapps/common names) are missing; Steam is asked to install
                              them once its UI is up (steam-install-tools)
   need-restart               restart Steam to finish setup
-  need-update                Steam's FEX-Emu tool is newer than the FEX release the patched runtime is built on; Steam's
-                             build is kept until harborplay is updated
   failed                     setup failed; line 2 says why
   off                        experimental game support is off
 Usage: steam-fex-eac [prepare|build|repair|status]
@@ -61,11 +59,6 @@ def pinned(name):
 
 def source():
     return pinned("FEX_EAC_SHA")
-
-
-def describe(root):
-    return next((line.split("\t", 1)[1].strip() for line in (root / "VERSIONS.txt").read_text().splitlines()
-                 if line.startswith("FEX describe\t")), "")
 
 
 def complete(root):
@@ -376,13 +369,7 @@ def put(stage):
         report("installed", "Matching runtime already present. Keeping the existing manual installation; automatic restore is unavailable.")
         return False
     else:
-        # Files outside FILES stay Steam's: only replace a Steam build of the release our patches are based on or older.
-        base = re.search(r"-(\d+)", pinned("FEX_EAC_TAG"))[1]
-        release = re.match(r"(?:FEX|eac)-(\d+)", describe(TOOL))
-        if not release or int(release[1]) > int(base):
-            report("need-update", f"Steam's FEX-Emu tool is {describe(TOOL) or 'unknown'}, newer than FEX-{base} of the "
-                   "patched runtime. Keeping Steam's build until harborplay is updated.")
-            return False
+        # Steam updates its FEX-Emu tool on its own; EAC games need the patched build whatever Steam's release is.
         backup = str(STATE / "backups" / current)
     install("install", backup, stage)
     temporary = marker.with_suffix(".new")
@@ -428,7 +415,7 @@ def main():
     marker = STATE / "installed.json"
     if action == "status":
         status = (STATE / "status").read_text() if (STATE / "status").exists() else "\nExperimental game support has not been prepared."
-        if (not status.startswith("need-update\n") and marker.exists()
+        if (marker.exists()
                 and json.loads(marker.read_text()).get("installed") != fingerprint(TOOL)):
             print("The installed runtime changed. Restart Steam to prepare it again.")
             return
