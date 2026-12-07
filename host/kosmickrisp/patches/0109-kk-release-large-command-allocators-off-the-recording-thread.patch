@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: steamac <steamac@local>
+Date: Mon, 7 Dec 2026 15:00:00 +0300
+Subject: [PATCH] kk: release large command allocators off the recording thread
+
+0104 releases a reset Metal command allocator that is over the pool's
+size cap or past its count cap. Releasing one frees its IOGPU resources
+with a kernel call each, on the thread that resets the command buffer:
+under virglrenderer that is the Venus ring thread, the one that records
+every guest command. In a Bodycam match vkResetCommandPool spent a sixth
+of that thread in -[IOGPUMetalResourcePool purgeWithLock]; the game ran
+at about 23 fps with the ring thread saturated.
+
+Release them on a serial utility-QoS dispatch queue instead. The memory
+goes back to the system the same way, a little later. Bodycam: about
+40 fps in a match, footprint unchanged.
+
+Generated-by: LLM
+---
+ src/kosmickrisp/bridge/mtl_bridge.h  |  1 +
+ src/kosmickrisp/bridge/mtl_bridge.m  | 16 ++++++++++++++++
+ src/kosmickrisp/vulkan/kk_cmd_pool.c |  2 +-
+ 3 files changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/src/kosmickrisp/bridge/mtl_bridge.h b/src/kosmickrisp/bridge/mtl_bridge.h
+index 2e5f83e..931dd93 100644
+--- a/src/kosmickrisp/bridge/mtl_bridge.h
++++ b/src/kosmickrisp/bridge/mtl_bridge.h
+@@ -40,5 +40,6 @@ mtl_texture *mtl_drawable_get_texture(void *drawable_ptr);
+ 
+ void *mtl_retain(void *handle);
+ void mtl_release(void *handle);
++void mtl_release_async(void *handle);
+ 
+ #endif /* KK_BRIDGE_H */
+diff --git a/src/kosmickrisp/bridge/mtl_bridge.m b/src/kosmickrisp/bridge/mtl_bridge.m
+index a5ef514..be9a0f6 100644
+--- a/src/kosmickrisp/bridge/mtl_bridge.m
++++ b/src/kosmickrisp/bridge/mtl_bridge.m
+@@ -48,3 +48,19 @@ mtl_release(void *handle)
+       [obj release];
+    }
+ }
++
++void
++mtl_release_async(void *handle)
++{
++   static dispatch_queue_t queue;
++   static dispatch_once_t once;
++   dispatch_once(&once, ^{
++      queue = dispatch_queue_create("kk.release", dispatch_queue_attr_make_with_qos_class(
++         DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
++   });
++   dispatch_async(queue, ^{
++      @autoreleasepool {
++         [(NSObject *)handle release];
++      }
++   });
++}
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_pool.c b/src/kosmickrisp/vulkan/kk_cmd_pool.c
+index f31ad16..9d31242 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_pool.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_pool.c
+@@ -110,7 +110,7 @@ kk_cmd_pool_return_allocator(struct kk_cmd_pool *pool,
+           KK_CMD_POOL_ALLOCATOR_MAX ||
+        mtl_command_allocator_allocated_size(allocator) >
+           KK_CMD_POOL_ALLOCATOR_MAX_B) {
+-      mtl_release(allocator);
++      mtl_release_async(allocator);
+       return;
+    }
+    util_dynarray_append(&pool->metal.free_allocators, allocator);
+-- 
+2.43.0
+

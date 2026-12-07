@@ -510,7 +510,13 @@
 #              of a level at or past the mip tail or a layer past the image, transform feedback buffer bindings at or
 #              past POLY_MAX_SO_BUFFERS and stream queries at or past POLY_MAX_VERTEX_STREAMS are skipped instead of
 #              writing past host arrays. Valid calls are unchanged.
-#              0100-0108 are HarborPlay's patches (host/kosmickrisp/patches/README.md maps the old numbers). Its opt-in
+#   0109       harborplay: Metal command allocators that 0104 releases (over the pool's size or count cap) are
+#              released on a serial utility-QoS dispatch queue instead of the thread that resets the command buffer.
+#              Releasing one frees its IOGPU resources with a kernel call each; under virglrenderer that thread is the
+#              Venus ring thread, and in a Bodycam match vkResetCommandPool took a sixth of it (about 23 fps, ring
+#              saturated; about 40 fps after, footprint unchanged). Test: tests/cmd-alloc-leak.c also times
+#              vkResetCommandPool after large recordings (5-6 of 8 over 20 ms before, slowest 44-50 ms; none after, slowest 0.7 ms).
+#              0100-0109 are HarborPlay's patches (host/kosmickrisp/patches/README.md maps the old numbers). Its opt-in
 #              asynchronous pipelines (0041/0043/0047/0050, MESA_KK_ASYNC_PIPELINES) are dropped for 0051-0057/0063,
 #              and its 0053 (one timestamp trigger dispatch per compute encoder, briefly 0103) with upstream 0064.
 #
@@ -804,6 +810,7 @@ mv -f "$lib.tmp.$$" "$lib"
 	echo "  0106 = harborplay: aligned indexed indirect draws with robustness stay in the render pass (no unroll)"
 	echo "  0107 = harborplay: sparse residency read through read-only mirror textures on Apple10 (writable ones misreport it)"
 	echo "  0108 = harborplay: out-of-range guest sparse binds, xfb buffer bindings and xfb stream queries skipped in release builds"
+	echo "  0109 = harborplay: large command allocators released off the recording (Venus ring) thread"
 	echo
 	echo "Known gaps (host/moltenvk/repro/run.sh): transform feedback with strip geometry shaders and"
 	echo "the overflow counter (draft !44928)."
