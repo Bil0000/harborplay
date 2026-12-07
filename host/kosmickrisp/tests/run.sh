@@ -12,7 +12,8 @@ for t in alloc-heap indirect-io ts-heap-leak cmd-alloc-leak cmd-unsubmitted indi
    clang -std=gnu11 -Wall -Werror -O1 -I"$hdr" "$here/$t.c" -L"$loader" -lvulkan -Wl,-rpath,"$loader" -o "$out/$t"
 done
 fail=0
-run() { printf '%-28s ' "$*"; VK_DRIVER_FILES=$out/icd.json "$out/$1" ${2:+"$2"} 2>&1 | grep -E 'RESULT|each' | tr '\n' ' ' ; echo; }
+run() { printf '%-28s ' "$*"; VK_DRIVER_FILES=$out/icd.json "$out/$1" ${2:+"$2"} > "$out/log" 2>&1 || fail=1
+        grep -E 'RESULT|each' "$out/log" | tr '\n' ' '; echo; }
 run alloc-heap sparse-off; run alloc-heap sparse-on
 [ -x "$out/indirect-io" ] && run indirect-io
 run ts-heap-leak
@@ -20,3 +21,4 @@ run cmd-alloc-leak
 run cmd-unsubmitted
 run indirect-index-bound
 rm -rf "$out"
+exit $fail

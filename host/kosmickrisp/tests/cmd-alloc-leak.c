@@ -10,6 +10,7 @@
  */
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include <unistd.h>
 #include <mach/mach.h>
 #include <vulkan/vulkan.h>
@@ -26,6 +27,18 @@ static double footprint_mib(void)
    task_vm_info_data_t info; mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
    task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count);
    return info.phys_footprint / 1048576.0;
+}
+
+/* Each pass clears the image: from UNDEFINED, ordered after the previous pass's color writes. */
+static void color_barrier(VkCommandBuffer cb, VkImage img)
+{
+   VkImageMemoryBarrier ib = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+      .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+      .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+      .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+      .image = img, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+   vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                        0, 0, NULL, 0, NULL, 1, &ib);
 }
 
 int main(void)
@@ -88,6 +101,7 @@ int main(void)
       VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
       CHECK(vkBeginCommandBuffer(cbs[c], &bi));
       for (int p = 0; p < PASSES; p++) {
+         color_barrier(cbs[c], img);
          vkCmdBeginRendering(cbs[c], &ri);
          vkCmdBindPipeline(cbs[c], VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
          vkCmdSetViewport(cbs[c], 0, 1, &viewport); vkCmdSetScissor(cbs[c], 0, 1, &scissor);
@@ -112,6 +126,35 @@ int main(void)
    sleep(2);
    const double grown = footprint_mib() - base;
 
+   /* An allocator over the pool's size cap is released at reset: off the recording thread (0109), so the reset of a
+    * large recording returns at once. Before 0109 most of 8 such resets took 40-70 ms each; after, none above 1 ms.
+    * Two over 20 ms fail it: one may be a scheduler pause. */
+   CHECK(vkResetCommandPool(dev, cp, 0));
+   int slow_resets = 0;
+   double reset_max_ms = 0;
+   for (int round = 0; round < 8; round++) {
+      VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+      CHECK(vkBeginCommandBuffer(cbs[0], &bi));
+      for (int p = 0; p < 400 * PASSES; p++) {
+         color_barrier(cbs[0], img);
+         vkCmdBeginRendering(cbs[0], &ri);
+         vkCmdBindPipeline(cbs[0], VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+         vkCmdSetViewport(cbs[0], 0, 1, &viewport); vkCmdSetScissor(cbs[0], 0, 1, &scissor);
+         for (int i = 0; i < DRAWS; i++) vkCmdDraw(cbs[0], 3, 1, 0, 0);
+         vkCmdEndRendering(cbs[0]);
+      }
+      CHECK(vkEndCommandBuffer(cbs[0]));
+      CHECK(vkResetFences(dev, 1, &fences[0]));
+      VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cbs[0]};
+      CHECK(vkQueueSubmit(q, 1, &si, fences[0]));
+      CHECK(vkWaitForFences(dev, 1, &fences[0], VK_TRUE, UINT64_MAX));
+      const uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+      CHECK(vkResetCommandPool(dev, cp, 0));
+      const double ms = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0) / 1e6;
+      if (ms > reset_max_ms) reset_max_ms = ms;
+      slow_resets += ms > 20;
+   }
+
    for (int i = 0; i < RING; i++) vkDestroyFence(dev, fences[i], NULL);
    vkDestroyCommandPool(dev, cp, NULL);
    vkDestroyPipeline(dev, pipe, NULL);
@@ -121,6 +164,8 @@ int main(void)
    vkFreeMemory(dev, mem, NULL);
    vkDestroyDevice(dev, NULL);
    vkDestroyInstance(inst, NULL);
-   printf("RESULT: %s footprint grew %.1f MiB over %d resubmissions\n", grown < 64 ? "PASS" : "FAIL", grown, SUBMITS - 100);
-   return grown < 64 ? 0 : 1;
+   const int pass = grown < 64 && slow_resets < 2;
+   printf("RESULT: %s footprint grew %.1f MiB over %d resubmissions; %d of 8 resets of a large recording over 20 ms, slowest %.2f ms\n",
+          pass ? "PASS" : "FAIL", grown, SUBMITS - 100, slow_resets, reset_max_ms);
+   return pass ? 0 : 1;
 }
