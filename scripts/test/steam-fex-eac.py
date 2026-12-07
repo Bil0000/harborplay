@@ -136,17 +136,6 @@ class GameSetupTests(unittest.TestCase):
         self.assertEqual((self.tool / "usr/bin/FEX").read_text(), "FEX-prebuilt FEX")
         self.assertFalse((self.home / "service-calls").exists())
 
-    def test_newer_steam_fex_tool_is_kept(self):
-        self.eac_game()
-        self.hook()
-        for name in BINS:
-            (self.tool / "usr/bin" / name).write_text("FEX-valve-new " + name)
-        (self.tool / "VERSIONS.txt").write_text("FEX describe\tFEX-2611-3-gabcdef\n")
-        self.hook()
-        self.assertEqual((self.tool / "usr/bin/FEX").read_text(), "FEX-valve-new FEX")
-        self.assertEqual((self.home / "state/harborplay/fex-eac/status").read_text().split("\n")[0], "need-update")
-        self.assertIn("newer than FEX-2610", self.hook("status"))
-
     def test_staged_runtime_installs_and_repairs_steam_update(self):
         self.eac_game()
         self.hook()
@@ -224,11 +213,13 @@ class GameSetupTests(unittest.TestCase):
         self.hook()
         for name in BINS:
             (self.tool / "usr/bin" / name).write_text("FEX-valve-update " + name)
-        (self.tool / "VERSIONS.txt").write_text("FEX describe\tFEX-2607-valve-update\n")
+        (self.tool / "VERSIONS.txt").write_text("FEX describe\tFEX-2612\n")
         self.hook()
+        self.assertEqual((self.tool / "usr/bin/FEX").read_text(), "FEX-patched FEX")
         self.cmdline.write_text("harborplay.fex_eac=0")
         self.hook()
         self.assertEqual((self.tool / "usr/bin/FEX").read_text(), "FEX-valve-update FEX")
+        self.assertEqual((self.tool / "VERSIONS.txt").read_text(), "FEX describe\tFEX-2612\n")
 
     def test_rebuilt_stage_does_not_replace_the_original_backup(self):
         self.eac_game()
