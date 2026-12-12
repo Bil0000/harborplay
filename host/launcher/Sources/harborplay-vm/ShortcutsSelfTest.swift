@@ -251,15 +251,23 @@ enum ShortcutsSelfTest {
         wc.show()
         expect(InputSelfTest.wait({ wc.window.isKeyWindow }) && wc.pointerCaptured, "returning to the game window did not capture the mouse")
         wc.releasePointer()
+        func mouseEvent(_ type: NSEvent.EventType, _ x: Double, _ y: Double) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: wc.view.convert(NSPoint(x: x, y: y), to: nil), modifierFlags: [],
+                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: wc.window.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        wc.pointerMoved(mouseEvent(.mouseMoved, 100, 100))
         var e = krun_input_event()
         while mouseProvider.vtable.next_event!(mouseInstance, &e) == 1 {}
-        let centre = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: wc.view.bounds.midX, y: wc.view.bounds.midY),
-                                        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: wc.window.windowNumber,
-                                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-        wc.pointerButton(centre, down: true)
-        var moved = false
-        while mouseProvider.vtable.next_event!(mouseInstance, &e) == 1 { moved = moved || e.type == EV.REL }
-        expect(wc.pointerCaptured && moved, "the capturing click did not move the guest cursor to it")
+        wc.pointerButton(mouseEvent(.leftMouseDown, 300, 200), down: true)
+        var rel = (0, 0), buttons = 0
+        while mouseProvider.vtable.next_event!(mouseInstance, &e) == 1 {
+            if e.type == EV.REL && e.code == REL.X { rel.0 += Int(Int32(bitPattern: e.value)) }
+            if e.type == EV.REL && e.code == REL.Y { rel.1 += Int(Int32(bitPattern: e.value)) }
+            if e.type == EV.KEY { buttons += 1 }
+        }
+        expect(wc.pointerCaptured && rel.0 > 0 && rel.1 < 0 && buttons == 0,
+               "the capturing click did not move the guest cursor straight to it: \(rel), \(buttons) button events")
         wc.guestFocusChanged(.steam)
         expect(!wc.pointerCaptured, "leaving the game did not release the mouse")
         CGWarpMouseCursorPosition(CGPoint(x: pointer.x, y: NSScreen.screens[0].frame.maxY - pointer.y))

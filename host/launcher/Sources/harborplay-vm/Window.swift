@@ -1317,8 +1317,14 @@ extension WindowController {
             guard inPicture(e) else { return }
             if clickCaptures {
                 // The guest cursor goes to the click first: an inactive window got no moves, so it was elsewhere.
+                // Only from a known position: a re-anchor's large jump would turn an aiming game's camera.
                 if stall?.asking != true {
-                    if usesTablet { moveTablet(e) } else { moveEmulated(e) }
+                    if usesTablet {
+                        moveTablet(e)
+                    } else if guestCursor != nil {
+                        lastPointerMotion = Date()
+                        moveEmulated(e)
+                    }
                     grabPointer()
                 }   // the capturing click itself is not forwarded
                 return
