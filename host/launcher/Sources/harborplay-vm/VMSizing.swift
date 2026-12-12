@@ -42,7 +42,7 @@ enum VMSizing {
         case auto = "automatic", settings = "Settings", flag = "command line"
     }
 
-    static let minAutoMemMiB = 4096, maxAutoMemMiB = 16384
+    static let minAutoMemMiB = 4096, maxAutoMemMiB = 16384, busyMaxMemMiB = 12288
     /// Smallest guest RAM a boot accepts (--mem; Options.validate). Saved settings are floored at 1024.
     static let minMemMiB = 256
     /// Fewer than 4 vCPUs leave Steam's UI loading for minutes (STEAMAC-2K: 2 vCPUs on a 12-core Mac).
@@ -80,7 +80,9 @@ enum VMSizing {
     /// itself, gvproxy, macOS) do not fit in the memory available at boot, the GPU budget shrinks first
     /// (not below 2 GiB), then guest RAM (not below 8 GiB): a 48 GB Mac with 16 + 16 GiB and other apps
     /// open swapped 51 GB and macOS killed the VM. Guest RAM is a hard limit, the budget only steers
-    /// texture quality: a 10 GiB guest swapped 2.5 GiB in a Bodycam match.
+    /// texture quality: a 10 GiB guest swapped 2.5 GiB in a Bodycam match. A busy Mac also gets at most
+    /// busyMaxMemMiB of guest RAM: the guest fills any RAM with page cache it never gives back while a
+    /// game runs (a 16 GiB guest held 9 GiB of cache beside Bodycam's 5.6 GiB; Mac swap 19 of 19 GiB used).
     static func autoSizes(_ host: Host) -> (mem: Int, gpu: Int) {
         let halfMiB = Int(host.memBytes >> 21)
         let rounded = (halfMiB + 512) / 1024 * 1024
@@ -89,7 +91,7 @@ enum VMSizing {
         guard let avail = host.availMiB, mem + gpu + headroomMiB(host) > avail else { return (mem, gpu) }
         let room = max(0, avail - headroomMiB(host))
         let fitGPU = max(min(gpu, 2048), min(gpu, (room - mem) / 256 * 256))
-        return (max(min(mem, 8192), min(mem, (room - fitGPU) / 1024 * 1024)), fitGPU)
+        return (min(busyMaxMemMiB, max(min(mem, 8192), min(mem, (room - fitGPU) / 1024 * 1024))), fitGPU)
     }
 
     /// One vCPU per performance core, 2...8: M1 / M2 / M3 / M4 (4 P) → 4, Pro chips → 6-8, Max → 8.
@@ -177,11 +179,11 @@ enum VMSizing {
         }
         // (GB, available GiB, want VM MiB, want GPU MiB, fits): enough available keeps the idle sizes; the 48 GB
         // Mac with Docker, Zoom and browsers open (about 26 GiB available) no longer gets 16 + 16 GiB. The GPU
-        // budget shrinks first and keeps the 16 GiB VM. Rows that fit leave headroomMiB of the available memory;
+        // budget shrinks first; the VM gets at most busyMaxMemMiB. Rows that fit leave headroomMiB of the available memory;
         // the others get the floors (8 GiB VM, 2 GiB GPU, or the idle sizes when smaller).
         let busy: [(UInt64, UInt64, Int, Int, Bool)] = [
-            (48, 40, 16384, 16384, true), (48, 32, 16384, 13312, true), (48, 26, 16384, 7168, true),
-            (48, 20, 15360, 2048, true), (48, 12, 8192, 2048, false), (16, 12, 8192, 2048, true),
+            (48, 40, 16384, 16384, true), (48, 32, 12288, 13312, true), (48, 26, 12288, 7168, true),
+            (48, 20, 12288, 2048, true), (48, 12, 8192, 2048, false), (16, 12, 8192, 2048, true),
             (16, 8, 8192, 2048, false), (8, 7, 4096, 1024, true),
             (16, 4, 8192, 2048, false), (8, 1, 4096, 1024, false)]
         for (gb, avail, wantMem, wantGPU, fits) in busy {
