@@ -268,6 +268,11 @@ enum ShortcutsSelfTest {
         }
         expect(wc.pointerCaptured && rel.0 > 0 && rel.1 < 0 && buttons == 0,
                "the capturing click did not move the guest cursor straight to it: \(rel), \(buttons) button events")
+        wc.releasePointer()
+        wc.pointerButton(mouseEvent(.leftMouseDown, 300, 200), down: true)
+        var unknown = 0
+        while mouseProvider.vtable.next_event!(mouseInstance, &e) == 1 { unknown += 1 }
+        expect(wc.pointerCaptured && unknown == 0, "a capturing click with no known guest cursor sent \(unknown) events")
         wc.guestFocusChanged(.steam)
         expect(!wc.pointerCaptured, "leaving the game did not release the mouse")
         CGWarpMouseCursorPosition(CGPoint(x: pointer.x, y: NSScreen.screens[0].frame.maxY - pointer.y))
