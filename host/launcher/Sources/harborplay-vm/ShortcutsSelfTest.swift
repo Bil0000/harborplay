@@ -21,12 +21,13 @@ enum ShortcutsSelfTest {
         app.finishLaunching()
         let previous = NSWorkspace.shared.frontmostApplication
         MainMenu.installMinimal()
-        let keyboard = InputDevices.keyboard()
-        let provider = keyboard.makeEventProvider()
-        var instance: UnsafeMutableRawPointer?
+        let keyboard = InputDevices.keyboard(), mouse = InputDevices.mouse()
+        let provider = keyboard.makeEventProvider(), mouseProvider = mouse.makeEventProvider()
+        var instance: UnsafeMutableRawPointer?, mouseInstance: UnsafeMutableRawPointer?
         precondition(provider.create!(&instance, provider.create_userdata, nil) == 0)
+        precondition(mouseProvider.create!(&mouseInstance, mouseProvider.create_userdata, nil) == 0)
         let wc = WindowController(title: "Shortcut test", width: 800, height: 500, renderer: Renderer(),
-                                  inputs: VMInputs(keyboard: keyboard, tablet: InputDevices.tablet(), mouse: InputDevices.mouse()),
+                                  inputs: VMInputs(keyboard: keyboard, tablet: InputDevices.tablet(), mouse: mouse),
                                   mouseMode: .auto)
         app.router = wc
         let field = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
@@ -202,6 +203,13 @@ enum ShortcutsSelfTest {
         key(.flagsChanged, kVK_Option, "", command)
         key(.flagsChanged, kVK_Command, "")
         expect(activeAt(drain(), KEY.P) == [KEY.LEFTMETA, KEY.LEFTALT, KEY.P], "game shortcut was intercepted by Edit menu")
+        key(.flagsChanged, kVK_Command, "", command)
+        key(.keyDown, kVK_ANSI_V, "v", command)
+        key(.keyUp, kVK_ANSI_V, "v", command)
+        key(.flagsChanged, kVK_Command, "")
+        var gamePaste = drain()
+        _ = InputSelfTest.wait { gamePaste += drain(); return activeAt(gamePaste, KEY.V) != nil }
+        expect(activeAt(gamePaste, KEY.V) == [KEY.LEFTCTRL, KEY.V] && held(gamePaste).isEmpty, "Command-V in a game is not a guest Paste: \(gamePaste)")
         key(.flagsChanged, kVK_Option, "", option)
         key(.keyDown, kVK_LeftArrow, "\u{f702}", option)
         key(.keyUp, kVK_LeftArrow, "\u{f702}", option)
@@ -242,6 +250,16 @@ enum ShortcutsSelfTest {
         expect(InputSelfTest.wait({ native.isKeyWindow }) && !wc.pointerCaptured, "another window did not release the mouse")
         wc.show()
         expect(InputSelfTest.wait({ wc.window.isKeyWindow }) && wc.pointerCaptured, "returning to the game window did not capture the mouse")
+        wc.releasePointer()
+        var e = krun_input_event()
+        while mouseProvider.vtable.next_event!(mouseInstance, &e) == 1 {}
+        let centre = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: wc.view.bounds.midX, y: wc.view.bounds.midY),
+                                        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: wc.window.windowNumber,
+                                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        wc.pointerButton(centre, down: true)
+        var moved = false
+        while mouseProvider.vtable.next_event!(mouseInstance, &e) == 1 { moved = moved || e.type == EV.REL }
+        expect(wc.pointerCaptured && moved, "the capturing click did not move the guest cursor to it")
         wc.guestFocusChanged(.steam)
         expect(!wc.pointerCaptured, "leaving the game did not release the mouse")
         CGWarpMouseCursorPosition(CGPoint(x: pointer.x, y: NSScreen.screens[0].frame.maxY - pointer.y))

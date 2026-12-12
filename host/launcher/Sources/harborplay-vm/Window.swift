@@ -830,6 +830,11 @@ final class WindowController: NSObject, NSWindowDelegate {
                 sendGuestCommands(commands)
                 return true
             }
+            // Games' text fields paste with Ctrl+V; the Mac clipboard is already on SteamOS's.
+            if focusedGame != nil, !guestAsleep, mods == .command, Int(e.keyCode) == kVK_ANSI_V {
+                if !e.isARepeat { sendGuestCommands([[KEY.LEFTCTRL, KEY.V]]) }
+                return true
+            }
             if e.isARepeat { return true }   // guest does autorepeat
             if guestAsleep {
                 swallowedKeys.insert(e.keyCode)
@@ -1311,7 +1316,11 @@ extension WindowController {
         if down {
             guard inPicture(e) else { return }
             if clickCaptures {
-                if stall?.asking != true { grabPointer() }   // the capturing click itself is not forwarded
+                // The guest cursor goes to the click first: an inactive window got no moves, so it was elsewhere.
+                if stall?.asking != true {
+                    if usesTablet { moveTablet(e) } else { moveEmulated(e) }
+                    grabPointer()
+                }   // the capturing click itself is not forwarded
                 return
             }
         }
